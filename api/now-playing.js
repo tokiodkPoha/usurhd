@@ -1,4 +1,5 @@
-const cache = new Map(); // "artista|título"
+// Variáveis: SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET, SPOTIFY_REFRESH_TOKEN, YOUTUBE_API_KEY
+const cache = new Map();
 
 async function findVideo(artist, title) {
   const key = artist + '|' + title;
@@ -9,26 +10,32 @@ async function findVideo(artist, title) {
     maxResults: '1', q: artist + ' ' + title + ' official audio', key: process.env.YOUTUBE_API_KEY
   });
   const r = await fetch(u).then(r => r.json()).catch(() => null);
-  const it = r?.items?.[0];
-  const out = { id: it?.id?.videoId || null, cover: it?.snippet?.thumbnails?.medium?.url || '' };
-  if (out.id) cache.set(key, out);
-  return out;
+  const id = r?.items?.[0]?.id?.videoId || null;
+  if (id) cache.set(key, id);
+  return id;
 }
 
 export default async function handler(req, res) {
-  res.setHeader('Cache-Control', 's-maxage=5, stale-while-revalidate=5');
-  const base = 'https://api.listenbrainz.org/1/user/' + encodeURIComponent(process.env.LISTENBRAINZ_USER);
-  const get = p => fetch(base + p).then(r => r.json()).catch(() => null);
-
-  let l = (await get('/playing-now'))?.payload?.listens?.[0];
-  let playing = !!l;
-  if (!l) l = (await get('/listens?count=1'))?.payload?.listens?.[0];
-  if (!l) return res.status(200).json({ isPlaying: false });
-
-  const m = l.track_metadata, artist = m.artist_name, title = m.track_name;
-  const v = await findVideo(artist, title);
+  const basic = Buffer.from(process.env.SPOTIFY_CLIENT_ID + ':' + process.env.SPOTIFY_CLIENT_SECRET).toString('base64');
+  const tk = await fetch('https://accounts.spotify.com/api/token', {
+    method: 'POST',
+    headers: { Authorization: 'Basic ' + basic, 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: process.env.SPOTIFY_REFRESH_TOKEN })
+  }).then(r => r.json());
+  const r = await fetch('https://api.spotify.com/v1/me/player/currently-playing', {
+    headers: { Authorization: 'Bearer ' + tk.access_token }
+  });
+  res.setHeader('Cache-Control', 's-maxage=4, stale-while-revalidate=4');
+  if (r.status === 204 || r.status > 400) return res.status(200).json({ isPlaying: false });
+  const d = await r.json();
+  if (!d.item) return res.status(200).json({ isPlaying: false });
   res.status(200).json({
-    isPlaying: playing, last: !playing,
-    title, artist, cover: v.cover, videoId: v.id
+    isPlaying: d.is_playing,
+    title: d.item.name,
+    artist: d.item.artists.map(a => a.name).join(', '),
+    cover: d.item.album.images[1]?.url || d.item.album.images[0]?.url,
+    progress: d.progress_ms / 1000,
+    duration: d.item.duration_ms / 1000,
+    videoId: await findVideo(d.item.artists[0].name, d.item.name)
   });
 }
