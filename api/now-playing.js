@@ -26,7 +26,7 @@ export default async function handler(req, res) {
     headers: { Authorization: 'Bearer ' + tk.access_token }
   });
   res.setHeader('Cache-Control', 's-maxage=4, stale-while-revalidate=4');
-  if (r.status === 204 || r.status > 400) return res.status(200).json({ isPlaying: false });
+  if (r.status === 204 || r.status > 400) return res.status(200).json({ isPlaying: false, debug: { spotify: r.status, token: !!tk.access_token, erro: tk.error } });
   const d = await r.json();
   if (!d.item) return res.status(200).json({ isPlaying: false });
   res.status(200).json({
